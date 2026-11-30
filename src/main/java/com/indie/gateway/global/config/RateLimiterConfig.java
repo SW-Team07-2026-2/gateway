@@ -22,6 +22,8 @@ public class RateLimiterConfig {
     public static final String INGEST = "ingest";
     public static final String MEMBER_METRICS = "member-metrics";
     public static final String SEARCH = "search";
+    public static final String RECOMMENDER = "recommender";
+    public static final String RECOMMENDER_SEARCH = "recommender-search";
 
     /** 캐시용 Redis에서 토큰 버킷으로 분당 호출 한도를 적용합니다. Redis 장애 시 요청을 허용합니다. */
     @Bean
@@ -30,6 +32,9 @@ public class RateLimiterConfig {
                                              ConfigurationService configurationService) {
         RedisRateLimiter limiter = new RedisRateLimiter(cacheRedis, script, configurationService);
         limiter.getConfig().put(CHATBOT, perMinute(5));            // /api/chatbot/** - 사용자 ID
+        limiter.getConfig().put(RECOMMENDER, new RedisRateLimiter.Config()   // /api/recommender/** - 회원(비로그인은 IP)당 분당 120 (perMinute 는 60 초과 불가)
+                .setReplenishRate(2).setBurstCapacity(120).setRequestedTokens(1));
+        limiter.getConfig().put(RECOMMENDER_SEARCH, perMinute(10)); // POST /api/recommender/semantic-search - 사용자 ID (Gemini 임베딩)
         limiter.getConfig().put(AUTH_REFRESH, perMinute(10));      // /api/auth/refresh - 사용자 ID
         limiter.getConfig().put(OAUTH2_AUTHORIZE, perMinute(20));  // /oauth2/authorization/** - 클라이언트 IP
         limiter.getConfig().put(MEMBER_METRICS, perMinute(30));    // POST /api/members/me/metrics - 사용자 ID (프론트는 모아서 10초에 한 번)
