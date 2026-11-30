@@ -13,7 +13,7 @@ public final class PathRules {
      */
     private static final List<String> KNOWN_PREFIXES = List.of(
             "/api/members", "/api/catalog", "/api/cart", "/api/concerts", "/api/payments",
-            "/api/chatbot", "/api/auth");
+            "/api/chatbot", "/api/recommender", "/api/auth");
 
     /**
      * 인증 검사 대상인 공개 API 경로인지 확인합니다.
@@ -21,6 +21,7 @@ public final class PathRules {
      * @param path 검사할 요청 경로
      */
     public static boolean isKnown(String path) {
+        if (under(path, "/api/recommender/admin")) return false;   // 추천 관리자 API - 클러스터 안 전용, 라우트 없음 -> 404
         return KNOWN_PREFIXES.stream().anyMatch(p -> path.equals(p) || path.startsWith(p + "/"));
     }
 
@@ -36,6 +37,11 @@ public final class PathRules {
                     || under(path, "/actuator/health") || under(path, "/fallback")
                     || path.equals("/api/auth/signup")                 // 가입 화면 진입 확인 (SIGNUP 쿠키)
                     || under(path, "/api/members/terms")) {            // 가입 약관 동의 (M24), 푸터 약관 화면 (M25 /{code})
+                return true;
+            }
+            // 추천 공개 경로 - ai-service docs/recommender-api.md 인증 열 그대로 (시맨틱 검색, 개인 추천 /{tab}, 피드백은 로그인)
+            if (path.equals("/api/recommender/status") || path.startsWith("/api/recommender/popular/")
+                    || path.startsWith("/api/recommender/similar/") || path.equals("/api/recommender/onboarding/similar")) {
                 return true;
             }
         }

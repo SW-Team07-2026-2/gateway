@@ -47,6 +47,8 @@ public class RateLimitFilter implements WebFilter, Ordered {
     private static String bucket(ServerHttpRequest request) {
         String path = request.getPath().value();
         if (path.equals("/api/chatbot") || path.startsWith("/api/chatbot/")) return RateLimiterConfig.CHATBOT;
+        if (HttpMethod.POST.equals(request.getMethod()) && path.equals("/api/recommender/semantic-search")) return RateLimiterConfig.RECOMMENDER_SEARCH;
+        if (path.equals("/api/recommender") || path.startsWith("/api/recommender/")) return RateLimiterConfig.RECOMMENDER;
         if (HttpMethod.POST.equals(request.getMethod()) && path.equals("/api/auth/refresh")) return RateLimiterConfig.AUTH_REFRESH;
         if (path.startsWith("/oauth2/authorization/")) return RateLimiterConfig.OAUTH2_AUTHORIZE;
         if (HttpMethod.POST.equals(request.getMethod()) && path.equals("/api/members/me/metrics")) return RateLimiterConfig.MEMBER_METRICS;

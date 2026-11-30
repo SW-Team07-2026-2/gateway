@@ -58,14 +58,22 @@ public class RouteConfig {
                         .filters(f -> f.circuitBreaker(c -> c.setName("payment").addStatusCode(UNHANDLED_ERROR)))   // 500 은 GatewayErrorHandler 가 같은 500 으로
                         .metadata(RESPONSE_TIMEOUT_ATTR, 30_000)
                         .uri("lb://payment"))
-                // 챗봇 - 재시도 0, 타임아웃 30s, 호출 한도 분당 5 (RateLimitFilter)
+                // 챗봇 (ai-service) - 재시도 0, 타임아웃 30s, 호출 한도 분당 5 (RateLimitFilter)
                 // 챗봇(FastAPI)도 CORS 헤더를 붙여 CorsFilter 의 값과 겹칩니다("true, true" -> 브라우저가 막음) - 하나만 남깁니다.
                 // application.yml 의 default-filters 는 여기처럼 Java 로 만든 라우트에는 적용되지 않습니다
                 .route("chatbot", r -> r.path("/api/chatbot", "/api/chatbot/**")
                         .filters(f -> f.dedupeResponseHeader("Access-Control-Allow-Origin Access-Control-Allow-Credentials", "RETAIN_UNIQUE")
                                 .circuitBreaker(c -> c.setName("chatbot").setFallbackUri("forward:/fallback/chatbot").addStatusCode(UNHANDLED_ERROR)))
                         .metadata(RESPONSE_TIMEOUT_ATTR, 30_000)
-                        .uri("lb://chatbot-service"));
+                        .uri("lb://ai-service"))
+                // 추천 (ai-service) - 재시도 0, 타임아웃 10s (시맨틱 검색은 Gemini 임베딩), 호출 한도 분당 120, 시맨틱 검색 10 (RateLimitFilter)
+                // CORS 헤더 중복 제거는 챗봇과 같은 이유. /api/recommender/admin/** 는 클러스터 안 전용이라 라우트가 없어 404
+                .route("recommender", r -> r.path("/api/recommender", "/api/recommender/**")
+                        .and().not(p -> p.path("/api/recommender/admin", "/api/recommender/admin/**"))
+                        .filters(f -> f.dedupeResponseHeader("Access-Control-Allow-Origin Access-Control-Allow-Credentials", "RETAIN_UNIQUE")
+                                .circuitBreaker(c -> c.setName("recommender").setFallbackUri("forward:/fallback/recommender").addStatusCode(UNHANDLED_ERROR)))
+                        .metadata(RESPONSE_TIMEOUT_ATTR, 10_000)
+                        .uri("lb://ai-service"));
         // 결정 56B, 57A - 관리자(Studio, 관리자 AI, GPU 무대 작업)는 KT 의 admin.<도메인> 으로 따로 들어갑니다.
         // /api/studio/**, /api/admin-ai/**, /api/stage-jobs/** 는 여기 없으니 404 입니다 (docs/20 §18-1, §18-2)
         // 서명 경로 (docs/22) - 서명, 재전송, 봉투 검사는 IngestFilter 가 끝낸 뒤입니다. 경로는 IngestRoute 고정 매핑만

@@ -136,4 +136,30 @@ class RateLimitFilterTest {
         assertThat(search.getReplenishRate() * 60 / search.getRequestedTokens()).isEqualTo(500);
         assertThat(search.getBurstCapacity() / search.getRequestedTokens()).isEqualTo(30);
     }
+
+    /** 추천 - 회원당 한 묶음, 시맨틱 검색(POST)은 따로 */
+    @Test
+    void recommenderIsLimitedPerUserAndSemanticSearchSeparately() {
+        allow(true);
+
+        run(MockServerHttpRequest.get("/api/recommender/artists").build());
+        run(MockServerHttpRequest.get("/api/recommender/popular/concerts").build());
+        run(MockServerHttpRequest.post("/api/recommender/feedback").build());
+        run(MockServerHttpRequest.post("/api/recommender/semantic-search").build());
+
+        verify(limiter, times(3)).isAllowed(RateLimiterConfig.RECOMMENDER, RateLimiterConfig.RECOMMENDER + ":user:42");
+        verify(limiter).isAllowed(RateLimiterConfig.RECOMMENDER_SEARCH, RateLimiterConfig.RECOMMENDER_SEARCH + ":user:42");
+    }
+
+    /** 추천 분당 120, 시맨틱 검색 분당 10 */
+    @Test
+    void recommenderLimits() {
+        RedisRateLimiter real = new RateLimiterConfig().redisRateLimiter(mock(ReactiveStringRedisTemplate.class),
+                mock(RedisScript.class), mock(ConfigurationService.class));
+        RedisRateLimiter.Config rec = real.getConfig().get(RateLimiterConfig.RECOMMENDER);
+        RedisRateLimiter.Config search = real.getConfig().get(RateLimiterConfig.RECOMMENDER_SEARCH);
+
+        assertThat(rec.getReplenishRate() * 60 / rec.getRequestedTokens()).isEqualTo(120);
+        assertThat(search.getReplenishRate() * 60 / search.getRequestedTokens()).isEqualTo(10);
+    }
 }

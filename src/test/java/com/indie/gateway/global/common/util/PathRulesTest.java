@@ -39,4 +39,32 @@ class PathRulesTest {
         assertThat(PathRules.isKnown("/api/stage-jobs/next")).isFalse();
         assertThat(PathRules.isPublic(HttpMethod.GET, "/api/stage-jobs/next")).isFalse();
     }
+
+    /** 추천 - ai-service docs/recommender-api.md 인증 열 그대로. 공개는 status, 인기, 비슷한 아이템, 온보딩 */
+    @Test
+    void recommenderPublicPathsFollowServiceDocs() {
+        assertThat(PathRules.isKnown("/api/recommender/artists")).isTrue();
+        assertThat(PathRules.isPublic(HttpMethod.GET, "/api/recommender/status")).isTrue();
+        assertThat(PathRules.isPublic(HttpMethod.GET, "/api/recommender/popular/artists")).isTrue();
+        assertThat(PathRules.isPublic(HttpMethod.GET, "/api/recommender/similar/ARTIST/7")).isTrue();
+        assertThat(PathRules.isPublic(HttpMethod.GET, "/api/recommender/onboarding/similar")).isTrue();
+    }
+
+    /** 개인 추천 /{tab}, 피드백, 시맨틱 검색은 로그인 */
+    @Test
+    void recommenderPersonalPathsAreProtected() {
+        assertThat(PathRules.isPublic(HttpMethod.GET, "/api/recommender/artists")).isFalse();
+        assertThat(PathRules.isPublic(HttpMethod.GET, "/api/recommender/popular")).isFalse();   // /{tab} 의 tab=popular
+        assertThat(PathRules.isPublic(HttpMethod.POST, "/api/recommender/feedback")).isFalse();
+        assertThat(PathRules.isPublic(HttpMethod.POST, "/api/recommender/semantic-search")).isFalse();
+    }
+
+    /** 추천 관리자 API 는 클러스터 안 전용 - 토큰이 있어도 404 */
+    @Test
+    void recommenderAdminIsUnknown() {
+        assertThat(PathRules.isKnown("/api/recommender/admin")).isFalse();
+        assertThat(PathRules.isKnown("/api/recommender/admin/sync")).isFalse();
+        assertThat(PathRules.isPublic(HttpMethod.GET, "/api/recommender/admin/status")).isFalse();
+        assertThat(PathRules.isKnown("/api/recommender/administrator")).isTrue();   // 접두어만 같은 경로는 일반 추천 경로
+    }
 }
