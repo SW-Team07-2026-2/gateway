@@ -69,4 +69,29 @@ class ChatbotCorsRouteTest {
         assertThat(headers.get(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS)).containsExactly("true");
         assertThat(headers.get(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN)).containsExactly(ORIGIN);
     }
+
+    /** 챗봇, 추천 모두 ai-service 로 - 추천도 같은 CORS 중복 제거 필터를 가집니다 */
+    @Test
+    void chatbotAndRecommenderGoToAiService() {
+        Route chatbot = route("/api/chatbot/chat");
+        Route recommender = route("/api/recommender/popular/artists");
+
+        assertThat(chatbot.getUri().toString()).isEqualTo("lb://ai-service");
+        assertThat(recommender.getId()).isEqualTo("recommender");
+        assertThat(recommender.getUri().toString()).isEqualTo("lb://ai-service");
+        assertThat(recommender.getFilters()).hasSameSizeAs(chatbot.getFilters());
+    }
+
+    /** 추천 관리자 API 는 라우트가 없습니다 -> 404 */
+    @Test
+    void recommenderAdminHasNoRoute() {
+        assertThat(route("/api/recommender/admin/sync")).isNull();
+        assertThat(route("/api/recommender/admin")).isNull();
+    }
+
+    private Route route(String path) {
+        MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get(path).header(HttpHeaders.ORIGIN, ORIGIN));
+        handlerMapping.getHandler(exchange).block(TIMEOUT);
+        return exchange.getAttribute(GATEWAY_ROUTE_ATTR);
+    }
 }
