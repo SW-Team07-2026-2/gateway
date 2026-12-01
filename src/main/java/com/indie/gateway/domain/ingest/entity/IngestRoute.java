@@ -21,7 +21,9 @@ public enum IngestRoute {
     // 회원 데이터 (member-service docs/v2_member_service_re.md §6.5, §6.6) - {userId} 는 그대로 Member 로 넘깁니다 (형식 검사는 Member)
     MEMBER_METRICS(HttpMethod.GET, "/ingest/members/{userId}/metrics", "member", "member", "/internal/members/{userId}/metrics", 0, KeySet.MEMBER),
     MEMBER_EMBEDDING(HttpMethod.GET, "/ingest/members/{userId}/embedding", "member", "member", "/internal/members/{userId}/embedding", 0, KeySet.MEMBER),
-    MEMBER_EMBEDDING_SAVE(HttpMethod.PUT, "/ingest/members/{userId}/embedding", "member", "member", "/internal/members/{userId}/embedding", 0, KeySet.MEMBER);
+    MEMBER_EMBEDDING_SAVE(HttpMethod.PUT, "/ingest/members/{userId}/embedding", "member", "member", "/internal/members/{userId}/embedding", 0, KeySet.MEMBER),
+    // 전체 회원 행동 (AI 배치 학습용) - 기간, 커서 쿼리는 그대로 Member 로 넘깁니다
+    MEMBER_METRICS_ALL(HttpMethod.GET, "/ingest/metrics", "member", "member", "/internal/metrics", 0, KeySet.MEMBER);
 
     /**
      * 서명 키 묶음 - 경로마다 받는 키가 다릅니다. 수집 키로는 회원 데이터를 읽을 수 없고, 회원 데이터 키로는 수집 경로에 쓸 수 없습니다
