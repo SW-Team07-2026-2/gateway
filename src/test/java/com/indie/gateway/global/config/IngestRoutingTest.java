@@ -80,6 +80,11 @@ class IngestRoutingTest {
                         return res.header("Content-Type", "application/json")
                                 .sendString(Mono.just("{\"isSuccess\":true,\"result\":{\"items\":[]}}")).then();
                     })
+                    .get("/internal/metrics", (req, res) -> {
+                        RECEIVED.add(new Received(req.uri(), req.requestHeaders().get("X-Internal-Token"), ""));
+                        return res.header("Content-Type", "application/json")
+                                .sendString(Mono.just("{\"isSuccess\":true,\"result\":{\"items\":[],\"nextCursor\":null,\"hasNext\":false}}")).then();
+                    })
                     .put("/internal/members/{userId}/embedding", (req, res) -> req.receive().aggregate().asString().defaultIfEmpty("")
                             .doOnNext(body -> RECEIVED.add(new Received(req.uri(), req.requestHeaders().get("X-Internal-Token"), body)))
                             .then(res.header("Content-Type", "application/json")
@@ -165,6 +170,28 @@ class IngestRoutingTest {
         JWTClaimsSet claims = SignedJWT.parse(received.internalToken()).getJWTClaimsSet();
         assertThat(claims.getAudience()).containsExactly("member");
         assertThat(claims.getSubject()).isEqualTo("ingest:ai-test");
+    }
+
+    /** AI -> 전체 회원 행동 조회 - 기간, 커서 쿼리가 그대로 Member /internal/metrics 로 가고, 수집 키로는 401 */
+    @Test
+    void allMemberMetricsReadReachesMemberInternalPath() throws Exception {
+        String target = "/ingest/metrics?from=2026-11-01T00:00:00Z&to=2026-12-01T00:00:00Z&limit=1000&cursor=abc";
+
+        client.get().uri(target)
+                .headers(h -> signHeaders("GET", target, "", "ai-test", MEMBER_KEY).forEach(h::set))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody().jsonPath("$.result.hasNext").isEqualTo(false);
+
+        assertThat(RECEIVED).hasSize(1);
+        assertThat(RECEIVED.get(0).uri()).isEqualTo("/internal/metrics?from=2026-11-01T00:00:00Z&to=2026-12-01T00:00:00Z&limit=1000&cursor=abc");
+        assertThat(SignedJWT.parse(RECEIVED.get(0).internalToken()).getJWTClaimsSet().getAudience()).containsExactly("member");
+
+        client.get().uri("/ingest/metrics")
+                .headers(h -> signHeaders("GET", "/ingest/metrics", "", "crawler-test", KEY).forEach(h::set))
+                .exchange()
+                .expectStatus().isUnauthorized();
+        assertThat(RECEIVED).hasSize(1);
     }
 
     /** AI -> 회원 벡터 저장 - PUT 본문이 그대로 */
