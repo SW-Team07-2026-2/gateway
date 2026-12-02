@@ -19,6 +19,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -120,6 +122,45 @@ class BlacklistFilterTest {
         var exchange = request("/api/cart", "device1");
         filter.filter(exchange, e -> Mono.error(new AssertionError("passed"))).block();
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+    }
+
+    /** 있음은 10초 기억 - 같은 회원의 두 번째 요청은 Member 를 부르지 않음 */
+    @Test
+    void activeMemberIsCheckedOnceWhileRemembered() {
+        for (String device : List.of("device1", "device2")) {
+            redisHas(device, null, null);
+            AtomicBoolean passed = new AtomicBoolean();
+            filter.filter(request("/api/cart", device), e -> { passed.set(true); return Mono.empty(); }).block();
+            assertThat(passed).isTrue();
+        }
+        verify(member, times(1)).exists("42");
+    }
+
+    /** 기억 중이어도 탈퇴 표시는 매 요청 먼저 보므로 바로 막힘 */
+    @Test
+    void withdrawalMarkBlocksRememberedMember() {
+        redisHas("device1", null, null);
+        filter.filter(request("/api/cart", "device1"), e -> Mono.empty()).block();
+        redisHas("device1", null, "1");
+        var exchange = request("/api/cart", "device1");
+        filter.filter(exchange, e -> Mono.error(new AssertionError("withdrawn member passed"))).block();
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    /** 없음, 오류는 기억하지 않음 - 매번 다시 확인 */
+    @Test
+    void missingMemberAndFailureAreNotRemembered() {
+        when(member.exists("42")).thenReturn(Mono.just(false), Mono.error(new IllegalStateException("down")), Mono.just(true));
+        for (HttpStatus want : List.of(HttpStatus.UNAUTHORIZED, HttpStatus.SERVICE_UNAVAILABLE)) {
+            redisHas("device1", null, null);
+            var exchange = request("/api/cart", "device1");
+            filter.filter(exchange, e -> Mono.error(new AssertionError("passed"))).block();
+            assertThat(exchange.getResponse().getStatusCode()).isEqualTo(want);
+        }
+        AtomicBoolean passed = new AtomicBoolean();
+        filter.filter(request("/api/cart", "device1"), e -> { passed.set(true); return Mono.empty(); }).block();
+        assertThat(passed).isTrue();
+        verify(member, times(3)).exists("42");
     }
 
     @Test
