@@ -21,20 +21,27 @@ import reactor.core.publisher.Mono;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 인증용 Redis 에서 로그아웃한 토큰(member:blacklist:{jti})과 탈퇴한 회원(member:withdrawn:{userId})을 한 번에(MGET) 확인합니다.
  * 두 키는 Member가 씁니다. 표시가 없으면 회원 DB로 확인하고 Redis 장애 시 보호 요청을 차단합니다.
+ * 회원 DB 확인은 "있음" 결과만 10초 기억합니다 - 요청마다 Member 를 부르지 않게. 탈퇴 표시는 매 요청 먼저 보므로 바로 막히고,
+ * 표시를 잃었을 때만 최대 10초 늦게 막힙니다. "없음", 오류는 기억하지 않습니다.
  */
 @Component
 public class BlacklistFilter implements WebFilter, Ordered {
 
     private static final Logger log = LoggerFactory.getLogger(BlacklistFilter.class);
     private static final Duration TIMEOUT = Duration.ofMillis(100);
+    private static final long EXISTS_TTL_MS = 10_000;
+    private static final int EXISTS_MAX = 100_000;   // 넘으면 만료된 것부터 정리, 그래도 넘으면 기억하지 않음 (메모리 상한)
 
     private final ReactiveStringRedisTemplate authRedis;
     private final MeterRegistry meterRegistry;
     private final MemberAuthClient member;
+    private final Map<String, Long> existsUntil = new ConcurrentHashMap<>();   // 회원 번호 -> 기억 만료 시각(ms)
 
     public BlacklistFilter(@Qualifier("authRedis") ReactiveStringRedisTemplate authRedis, MeterRegistry meterRegistry, MemberAuthClient member) {
         this.authRedis = authRedis;
@@ -56,11 +63,7 @@ public class BlacklistFilter implements WebFilter, Ordered {
                     meterRegistry.counter("gateway.blacklist.failure").increment();
                     return Mono.just("unavailable");
                 })
-                .flatMap(reason -> reason.isEmpty()
-                        ? member.exists(claims.sub()).timeout(Duration.ofSeconds(2))
-                            .map(exists -> exists ? "" : "withdrawn").defaultIfEmpty("unavailable")
-                            .onErrorReturn("unavailable")
-                        : Mono.just(reason))
+                .flatMap(reason -> reason.isEmpty() ? memberCheck(claims.sub()) : Mono.just(reason))
                 .flatMap(reason -> {
                     if (reason.isEmpty()) return chain.filter(exchange);
                     meterRegistry.counter("gateway.auth.failure", "reason", reason).increment();
@@ -71,6 +74,40 @@ public class BlacklistFilter implements WebFilter, Ordered {
                     return ErrorResponses.write(exchange, reason.equals("unavailable")
                             ? CommonErrorCode.SERVICE_UNAVAILABLE : AuthErrorCode.TOKEN_REVOKED);
                 });
+    }
+
+    /**
+     * 회원 DB 확인 - 10초 안에 "있음"을 본 회원이면 부르지 않음
+     *
+     * @param userId 토큰의 회원 번호 (sub)
+     * @return "" 있음, "withdrawn" 없음, "unavailable" Member 오류 또는 2초 초과
+     */
+    private Mono<String> memberCheck(String userId) {
+        Long until = existsUntil.get(userId);
+        if (until != null && until > System.currentTimeMillis()) {
+            return Mono.just("");
+        }
+        return member.exists(userId).timeout(Duration.ofSeconds(2))
+                .map(exists -> {
+                    if (!exists) {
+                        existsUntil.remove(userId);
+                        return "withdrawn";
+                    }
+                    remember(userId);
+                    return "";
+                })
+                .defaultIfEmpty("unavailable")
+                .onErrorReturn("unavailable");
+    }
+
+    private void remember(String userId) {
+        long now = System.currentTimeMillis();
+        if (existsUntil.size() >= EXISTS_MAX) {
+            existsUntil.values().removeIf(t -> t <= now);
+        }
+        if (existsUntil.size() < EXISTS_MAX) {
+            existsUntil.put(userId, now + EXISTS_TTL_MS);
+        }
     }
 
     /** MGET 은 없는 키를 null 이나 빈 값으로 돌려줍니다. Member 는 "1" 을 씁니다 */
