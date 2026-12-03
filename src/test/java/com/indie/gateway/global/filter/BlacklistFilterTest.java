@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -102,6 +103,29 @@ class BlacklistFilterTest {
         assertThat(passed).isFalse();
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
         assertThat(meters.counter("gateway.blacklist.failure").count()).isEqualTo(1);
+    }
+
+    /** 공개 경로 Redis 장애는 익명이 아니라 503 - 익명으로 넘기면 로그인이 필요한 순번 조회가 서비스에서 401 이 됨 */
+    @Test
+    void redisFailureOnPublicPathReturns503() {
+        when(values.multiGet(List.of("member:blacklist:device1", "member:withdrawn:42"))).thenReturn(Mono.error(new IllegalStateException("redis down")));
+        var exchange = request("/api/concerts/14/queue/status", "device1");
+        filter.filter(exchange, e -> Mono.error(new AssertionError("passed anonymously"))).block();
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+    }
+
+    /** 공개 경로는 Redis 표시만 보고 회원 DB 는 부르지 않음 - 회원 정보는 그대로 붙음 */
+    @Test
+    void publicPathSkipsMemberCheck() {
+        redisHas("device1", null, null);
+        AtomicBoolean passed = new AtomicBoolean();
+        filter.filter(request("/api/concerts/14/queue/status", "device1"), e -> {
+            assertThat(GatewayAttributes.claims(e)).isNotNull();
+            passed.set(true);
+            return Mono.empty();
+        }).block();
+        assertThat(passed).isTrue();
+        verify(member, never()).exists("42");
     }
 
     @Test
