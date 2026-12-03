@@ -29,6 +29,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * 두 키는 Member가 씁니다. 표시가 없으면 회원 DB로 확인하고 Redis 장애 시 보호 요청을 차단합니다.
  * 회원 DB 확인은 "있음" 결과만 10초 기억합니다 - 요청마다 Member 를 부르지 않게. 탈퇴 표시는 매 요청 먼저 보므로 바로 막히고,
  * 표시를 잃었을 때만 최대 10초 늦게 막힙니다. "없음", 오류는 기억하지 않습니다.
+ * 공개 경로(GET 공연, 순번 조회 등)는 Redis 표시만 보고 회원 DB 확인은 하지 않습니다 - 티켓 오픈 때 요청 대부분이라 Member 호출이 몰리지 않게.
+ * Redis 확인 실패는 공개 경로도 503 - 익명으로 넘기면 로그인이 필요한 GET(순번 조회, 좌석)이 서비스에서 401 이 됩니다.
  */
 @Component
 public class BlacklistFilter implements WebFilter, Ordered {
@@ -55,6 +57,7 @@ public class BlacklistFilter implements WebFilter, Ordered {
         if (claims == null) {
             return chain.filter(exchange);
         }
+        boolean publicPath = PathRules.isPublic(exchange.getRequest().getMethod(), exchange.getRequest().getPath().value());
         return authRedis.opsForValue().multiGet(List.of("member:blacklist:" + claims.jti(), "member:withdrawn:" + claims.sub()))
                 .map(values -> present(values, 0) ? "revoked" : present(values, 1) ? "withdrawn" : "")
                 .timeout(TIMEOUT)
@@ -63,15 +66,16 @@ public class BlacklistFilter implements WebFilter, Ordered {
                     meterRegistry.counter("gateway.blacklist.failure").increment();
                     return Mono.just("unavailable");
                 })
-                .flatMap(reason -> reason.isEmpty() ? memberCheck(claims.sub()) : Mono.just(reason))
+                .flatMap(reason -> reason.isEmpty() && !publicPath ? memberCheck(claims.sub()) : Mono.just(reason))
                 .flatMap(reason -> {
                     if (reason.isEmpty()) return chain.filter(exchange);
                     meterRegistry.counter("gateway.auth.failure", "reason", reason).increment();
                     exchange.getAttributes().remove(GatewayAttributes.CLAIMS);
-                    if (PathRules.isPublic(exchange.getRequest().getMethod(), exchange.getRequest().getPath().value())) {
-                        return chain.filter(exchange);   // 공개 경로는 익명으로 계속
+                    boolean unavailable = reason.equals("unavailable");
+                    if (publicPath && !unavailable) {
+                        return chain.filter(exchange);   // 로그아웃, 탈퇴한 토큰은 공개 경로를 익명으로 계속
                     }
-                    return ErrorResponses.write(exchange, reason.equals("unavailable")
+                    return ErrorResponses.write(exchange, unavailable
                             ? CommonErrorCode.SERVICE_UNAVAILABLE : AuthErrorCode.TOKEN_REVOKED);
                 });
     }
