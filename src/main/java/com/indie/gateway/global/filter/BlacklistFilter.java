@@ -36,7 +36,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class BlacklistFilter implements WebFilter, Ordered {
 
     private static final Logger log = LoggerFactory.getLogger(BlacklistFilter.class);
-    private static final Duration TIMEOUT = Duration.ofMillis(100);
+    private static final Duration TIMEOUT = Duration.ofMillis(500);   // 부하로 CPU 가 꽉 차면 100ms 는 Redis 가 한가해도 넘김 (AWS S4 503)
     private static final long EXISTS_TTL_MS = 10_000;
     private static final int EXISTS_MAX = 100_000;   // 넘으면 만료된 것부터 정리, 그래도 넘으면 기억하지 않음 (메모리 상한)
 
